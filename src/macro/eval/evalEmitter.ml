@@ -114,7 +114,7 @@ let emit_special_instance f execs env =
 	f vl
 
 let emit_object_declaration proto fa env =
-	let a = Array.make (Array.length fa) vnull in
+	let a = make_fields (Array.length fa) in
 	Array.iter (fun (i,exec) -> a.(i) <- exec env) fa;
 	vobject {
 		ofields = a;
@@ -759,33 +759,57 @@ let process_arguments fl vl env =
 
 let create_function_noret ctx eci exec fl vl =
 	let env = push_environment ctx eci in
-	Std.finally (fun () -> pop_environment ctx env) (fun () ->
+	match
 		process_arguments fl vl env;
 		exec env
-	) ()
+	with
+	| v ->
+		pop_environment ctx env;
+		v
+	| exception exc ->
+		pop_environment ctx env;
+		raise exc
 
 let create_function ctx eci exec fl vl =
 	let env = push_environment ctx eci in
-	Std.finally (fun () -> pop_environment ctx env) (fun () ->
+	match
 		process_arguments fl vl env;
 		try exec env with Return v -> v
-	) ()
+	with
+	| v ->
+		pop_environment ctx env;
+		v
+	| exception exc ->
+		pop_environment ctx env;
+		raise exc
 
 let create_closure_noret ctx eci refs exec fl vl =
 	let env = push_environment ctx eci in
-	Std.finally (fun () -> pop_environment ctx env) (fun () ->
+	match
 		Array.iter (fun (i,vr) -> env.env_captures.(i) <- vr) refs;
 		process_arguments fl vl env;
 		exec env
-	) ()
+	with
+	| v ->
+		pop_environment ctx env;
+		v
+	| exception exc ->
+		pop_environment ctx env;
+		raise exc
 
 let create_closure refs ctx eci exec fl vl =
 	let env = push_environment ctx eci in
-	Std.finally (fun () -> pop_environment ctx env) (fun () ->
+	match
 		Array.iter (fun (i,vr) -> env.env_captures.(i) <- vr) refs;
 		process_arguments fl vl env;
 		try exec env with Return v -> v
-	) ()
+	with
+	| v ->
+		pop_environment ctx env;
+		v
+	| exception exc ->
+		pop_environment ctx env;
+		raise exc
 
 let emit_closure ctx mapping eci hasret exec fl env =
 	let refs = Array.map (fun (i,slot) -> i,emit_capture_read slot env) mapping in
