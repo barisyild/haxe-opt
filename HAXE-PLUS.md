@@ -246,6 +246,13 @@ pass them the same way: `OCAMLRUNPARAM="v=0x400,s=32M,o=600"` also prints the GC
    The unchanged 5.0.0-preview.1 gives exactly the expected output of `jit-smoke` and `big-arrays`
    (the files are `haxe4`'s, unchanged); `gc-settings` checks G1, which it does not have. All nine
    pass (three programs in three modes).
+   `string-map` (R13) fills, reads, replaces, removes from, copies, clears and iterates maps in
+   turns, below and above every threshold of R13 (8 keys, 32 operations, a quarter of the keys, the
+   pending list, 4096-byte keys), against a model kept in arrays; it prints the order of `keys()`,
+   `iterator()`, `keyValueIterator()` and `toString()`, changes maps while iterating them, shares
+   maps between threads under a mutex and reads the macro API's maps (`Context.getDefines`) and
+   `Sys.environment`. Its expected output is the release binary's (5.0.0-preview.1); 4.3.7 built
+   from its tag gives the same file.
 4. **Measurements**, interleaved, on the recompiler and tests/unit.
 
 ## The port from haxe4
@@ -300,6 +307,9 @@ The commits of each branch follow these groups, so each can be taken on its own.
 release" (C3), "ci: today's runners and tools" and the commits after it (C4), and "haxe-plus:
 documentation, scripts, differential tests". The code comments at each change repeat the
 essentials.
+
+Since 2026-11-29: "eval: hash tables behind haxe.ds.StringMap" (R13). These changes carry no
+comments in the code: this file is where they are explained.
 
 ### J: native JIT — `src/macro/eval/evalJitNative.ml`, `evalJitRt.ml`
 
@@ -648,6 +658,56 @@ in eval's run time.
 
 **Haxe 5.** The same patch. OCaml 5.3 still forces the minor collection
 (`caml_uniform_array_make`, runtime/array.c).
+
+### R13: string maps as hash tables — `RuntimeStringHashtbl` in `src/macro/eval/evalValue.ml`
+
+**What.** `haxe.ds.StringMap` was a persistent tree ordered by key, in a reference: every `get` and
+`exists` compared strings down the tree, and every `set` copied the path to its node, also when it
+only replaced a value. A map now starts as that tree and gets a hash table once it has had 32
+operations, 8 keys, and a quarter as many operations as keys (building the table reads every key).
+From then on the table holds the bindings: buckets are immutable chains of (hash, key, binding) in
+an array of a power-of-two length, made four times longer whenever the bindings exceed twice its
+length. The tree remains the map's key order, which is all it is still for: `keys()`, `iterator()`,
+`keyValueIterator()`, `toString()` and `copy()` first bring it up to date (`sync`) from the list of
+keys changed since the last time (`pending`), or build it again from the table when that list would
+have outgrown the map (it is dropped then, and the stale tree with it). A map nobody iterates never
+touches its tree again.
+
+Keys of more than 4096 bytes never enter a table: hashing reads all of a key, where the tree reads
+up to the first difference. A map that holds such a key stays a tree, one that receives one goes
+back to its tree (`demote`) until it is cleared, and looking one up in a table is a miss without
+hashing.
+
+**Exact because** a binding is the pair the last `set` made, in the table as in the tree, and the
+tree that iteration folds over holds exactly the table's bindings: the order is the tree's, as
+before (`keys()` and `iterator()` still give descending keys). `copy` shares the synced tree as it
+shared the tree. `Hashtbl.hash` and `String.equal` agree with `String.compare` on which keys are the
+same.
+
+**Threads.** Every change is committed by one function that the compiler checks to have no
+allocation, poll or call (`[@poll error]`), so that no eval thread runs in the middle of it; it
+first checks that the map's `version` is the one the change was computed from, and the change is
+computed again otherwise. Chains are immutable, and a table is filled before it is installed.
+Another thread therefore sees a map before or after a change, never half of one, as when a map was
+one reference to a persistent tree. Two threads writing one map without a lock no longer lose each
+other's `set`, which the old code did when one was preempted between reading the reference and
+writing it: one of the outcomes that code had.
+
+**Measured.** On the Reflaxe WebAssembly build of [Results](#results) (54 million lookups, 5.6
+million `set`s of which 2.3 million replace a value, 337 thousand iterations over 28 million
+bindings; most keys 64–127 bytes, the largest maps a million keys): 1591 → 1518–1543 G instructions,
+the time within the noise (123.8 s before; 117.4 and 125.3 s after). The tree's work is half of the
+story there: a lookup still hashes the key and compares it with one the processor's cache no longer
+holds. `extra/haxe-plus/bench/Maps.hx` (200,000 keys of about 75 bytes: filled, read four million
+times, replaced three times, iterated twice), JIT off: 3.5–3.8 s → 2.6–2.8 s, 19.7 → 11.0 G
+instructions; filling 170–185 → 68 ms, the first iteration 30 → 230 ms: it now builds the tree the
+old code built while filling.
+
+**Porting.** Check how the release's eval implements `haxe.ds.StringMap` (4.3.7 and 5.0.0-preview.1:
+a `StringMap.t ref`, folded in ascending order into lists built in reverse) and that nothing else
+reads the representation. `[@poll error]` exists from OCaml 4.14.
+
+**Haxe 5.** The same module; 4.3 calls it `StringHashtbl`.
 
 ### G1: GC settings — `src/compiler/haxe.ml`
 
