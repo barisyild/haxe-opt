@@ -49,6 +49,33 @@ heavy (J2), at no measurable cost (recompiler: 6.44 / 6.52 / 6.41 s, JIT off 6.5
 the next compiles its units once per build of the compiler: the recompiler's 61 units took 11.7 s
 of ocamlopt 5.3, tests/unit's 1693 units about 90 s.
 
+A third workload, the one R13–R15 were found on (2026-11-29): one compilation of a large OpenFL game
+by a Reflaxe WebAssembly target, whose code generator runs as macros (340 macro classes, 54 million
+string map lookups). Same machine, in use this time (load average 6–10): the wall time of one binary
+moved by up to a quarter between runs and the instructions it retired (`/usr/bin/time -l`) by 1.5%,
+so both are given. The ten files the compilation writes (a 22.7 MB compressed module among them)
+have the same SHA-256 in every run of every row.
+
+| | Wall time | Instructions |
+|---|---|---|
+| Haxe 5.0.0-preview.1, the release binary | 178.4 / 181.3 / 210.5 s | 2242–2250 G |
+| haxe-plus `haxe5` before R13–R15, JIT off | 123.2–156.3 s (eight runs) | 1722–1748 G |
+| with R14 | 133.9 s | 1627 G |
+| with R14 and R15 | 123.8 s | 1591 G |
+| haxe-plus `haxe5`, JIT off (as the packages are) | 117.4 / 125.3 s | 1518–1543 G |
+| haxe-plus `haxe5`, every class native, warm cache | **77.0 / 78.6 s** | 813–827 G |
+| the same, a binary's first run | 182.1 s (340 units: 87.5 s to compile, 11.3 s to load) | |
+
+In that session's two rounds: 156.3 s before and 125.3 s after, then 132.7 s and 117.4 s. The times
+are that session's, when R13's table still grew eight times instead of four; the final binary's
+instructions are five runs of a later one, in which Spotlight and an antivirus scanning the build
+trees made every row 40–50% slower (187–209 s before, 173–212 s after, 112–132 s native) and the
+difference between before and after disappeared in the noise.
+
+This build's class paths lie in a staging directory with a new name every time, so it is a new
+project in every run (J2) and never becomes heavy by itself: the native rows set
+`HAXE_EVAL_JIT_THRESHOLD=0`.
+
 The reflaxe.CPP build `haxe4` was tuned on (331 s to 40.5 s) does not compile on Haxe 5:
 reflaxe.CPP's standard library overrides are 4.3's (`haxe.ds.StringMap.size`: "Public field size is
 not part of core type"). The tables below are `haxe4`'s: how each change was found and what it
@@ -254,6 +281,19 @@ pass them the same way: `OCAMLRUNPARAM="v=0x400,s=32M,o=600"` also prints the GC
    `Sys.environment`. Its expected output is the release binary's (5.0.0-preview.1); 4.3.7 built
    from its tag gives the same file.
 4. **Measurements**, interleaved, on the recompiler and tests/unit.
+
+With R13–R15 (2026-11-29) the final binary was checked again:
+
+1. **A second real project, byte for byte**: the Reflaxe WebAssembly build of [Results](#results).
+   The SHA-256 of each of its ten output files against the release binary's, in every measured run:
+   JIT off, every class native with a cold cache (340 units compiled), and warm.
+2. **The suites** in the three modes, with the results of the table above (misc: 727 tests, 0
+   failures), and the server tests' 1401 assertions in the three modes. Run one suite at a time:
+   beside another suite compiling its units, the server tests' strict run timed out in `Issue12001`
+   ("async is timed out"); alone it passes, twice.
+3. **Differential tests**: all twelve pass (four programs in three modes).
+4. **Measurements** of that build and of `extra/haxe-plus/bench` (`haxe --main Maps --interp` and
+   `haxe --main Calls --interp` there, under `/usr/bin/time -l`), in the catalog entries.
 
 ## The port from haxe4
 
@@ -472,6 +512,11 @@ Dreamcast builds share): first compilation 81.9 s (closure-compiled, becomes hea
 recompsx's recompiler (`--run`, 18 million calls): first 6.12 s (= JIT off), then 3.02 / 3.01 s.
 The price is that one first compilation per project, per cache root; heavy files outlive rebuilds
 of the compiler (they are keyed by the project, not the binary).
+
+**Projects whose paths change.** A build that compiles from a staging directory with a new name
+every time has new class paths, so it is a new project in every run: it starts closure-compiled each
+time and never reads its own `heavy-` file. Such a build sets `HAXE_EVAL_JIT_THRESHOLD=0` for its
+heavy compilation (the Reflaxe WebAssembly build of [Results](#results) is one).
 
 **Porting.** Needs the `curapi` of the context when the first class is added (the project is read
 from the compiler's `class_path`). Keep the wrapper a tail call.
@@ -869,6 +914,16 @@ the CI runs in (runners, Homebrew, git masters of dependencies), not the compile
 - **Larger minor heaps after R12** (64M, 128M words): slower than 32M; 16M promotes more.
 - **`--times` to split the time**: reflaxe.CPP's work runs in callbacks outside its timers; use a
   sampling profiler.
+- **A lookup cache in front of the string map's tree** (R13's first version: two slots a key,
+  written through by `set`, validated against the tree's root): 41 of 54 million lookups stopped
+  reaching the tree and instructions fell by a tenth, time by 2%. With 64–127-byte keys a cached
+  hit, hashing the key and comparing it with one no longer in the processor's cache, cost what the
+  walk down the tree did, and every `set` still copied a path of twenty nodes.
+- **A string hash of our own for R13**, eight bytes at a time in OCaml: 46 ns for a 110-byte key
+  against `caml_hash`'s 35 ns (bounds-checked loads, a poll in every iteration).
+- **Sorting a string map's keys when it is iterated**, with no tree at all: a map changed and
+  iterated in turns would sort every key every time; with the pending list the tree costs what it
+  did.
 
 ## Pitfalls learned
 
@@ -897,6 +952,17 @@ the CI runs in (runners, Homebrew, git masters of dependencies), not the compile
   local functions (J2).
 - On a busy machine a 45 s build varies by ±3 s: compare configurations with the same binary where
   possible (a different binary alone moves code layout), interleaved, and several pairs.
+- On a machine somebody is working on (load average 6–10), a 130 s build varied between 123 and 156
+  s; the instructions it retired (`/usr/bin/time -l`) by 1.5%. Report both, and pairs run back to
+  back.
+- `sample` gives C functions called from OCaml the wrong OCaml caller (`String.compare` under
+  `proto_field_direct`). R13 was designed from counters put in for a run (lookups, hits, key
+  lengths, folds, map sizes), not from the call graph: the profile said string comparison, the
+  counters said a million-key map with 90-byte keys, written five million times.
+- A sequence of stores that an eval thread must not see half done goes into a function marked
+  `[@poll error]`: ocamlopt rejects the function if it allocates, polls or calls (R13).
+- A hash reads the whole key on every lookup (`caml_hash`: 0.3 ns a byte), a tree up to the first
+  difference: hence R13's limit of 4096 bytes.
 
 ## Porting to another Haxe version
 
@@ -962,13 +1028,23 @@ In the order of what they may be worth:
    (5), when every CI build and every user's first build is a first compilation (owner's call,
    2026-09-30): about 48 s instead of 82 s estimated.
 8. **G1 on OCaml 5.3**: the values are 4.14's; OCaml 5's minor heap is per domain and its major GC
-   differs. Re-measure on a heavy Haxe 5 workload.
+   differs. Re-measure on a heavy Haxe 5 workload; the Reflaxe WebAssembly build is one, and R13
+   took the garbage of copied tree paths out of it.
 9. **Cold units on OCaml 5.3**: ocamlopt 5.3 took 11.7 s for the recompiler's 61 units and about 90 s
    for tests/unit's 1693 (once per build of the compiler). Check its flags and `jobs`.
 10. **Upstream, not haxe-plus**: `ml_mbedtls_x509_next` (libs/mbedtls, 4.3.7 and 5.x) wraps a
    certificate chain's inner node in a custom block whose finalizer frees it and every node after
    it, which the chain still links to: a double free once both are collected, parent first. Found
    while chasing the crash under [Building](#building); worth an upstream report.
+
+11. **Closure-compiled code**, the only tier the packages have: about 59% of the Reflaxe WebAssembly
+   build's samples after R13–R15. What is known of it: the write barrier (5–7%, mostly the locals in
+   `env_locals`), field reads by name through `IntMap` (2%; J has inline caches for them),
+   `caml_apply` and the curried emitters. The JIT removes all of it (117–125 s → 77–79 s), which is
+   one more reason for the JIT kit (5) and for a project key that survives staging directories (J2).
+12. **String concatenation** (`s1 ^ s2`: an allocation and two blits each time): 5–7% of that build.
+13. **String map lookups** after R13: `caml_hash` 4% and the chain walk 3% of that build, most of it
+   waiting for memory. Keeping a key's hash in its `vstring` would cost every string a word.
 
 ## History
 
@@ -987,3 +1063,10 @@ In the order of what they may be worth:
   headers (`C_INCLUDE_PATH` loses to `/usr/local/include`), which crashed eval's TLS now and then:
   `CPATH` ([Building](#building)). C4: the tag's CI on today's runners, green after five runs (44
   jobs, 57 minutes).
+- 2026-11-29 — R13 (string maps as hash tables, the tree kept for the key order), R14 (environments
+  and object declarations without `Array.make`) and R15 (functions without `Std.finally`'s
+  closures), found by profiling a Reflaxe WebAssembly build of a large game: 178–211 s with the
+  release binary, 123–156 s with `haxe5` before, 117–125 s after, 77–79 s with every class native;
+  its output is byte-identical in every run. Verified again: Haxe's eval suites and server tests in
+  three modes, the differential tests with the new `string-map`. Ported to `haxe4` without R15,
+  which 4.3.7 has no use for.
