@@ -847,6 +847,11 @@ builds the tag (no revision in `haxe -version`) and attaches `haxe-<tag>-linux64
 `-linux-arm64.tar.gz`, `-osx.tar.gz`, `-osx-installer.pkg`, `-win64.zip` and `-win64.exe`. Check
 the run's tests before announcing. The tag's commit must contain this workflow.
 
+A build job that fails or is cancelled skips the `release` job, and the release stays without
+packages: look at the run's build jobs as soon as it starts. The first
+`5.0.0-preview.1-plus.1`, published from 79bc241, met the retired `macos-14` runner that way (C4);
+the release and its tag were deleted and published again from the commit that names `macos-15`.
+
 ### C4: today's runners and tools — `.github/workflows/main.yml`, `tests/Brewfile`, `tests/runci/targets/{Cpp,Lua}.hx`
 
 **Trial run** ([run 36648151183](https://github.com/barisyild/haxe-plus/actions/runs/36648151183),
@@ -862,9 +867,11 @@ passed, and every Linux test but cpp and lua (x64) and cpp (arm64). Failed or ne
   permissions of 'D:\a/.../_opam/bin': Permission denied`) on today's windows-latest.
 
 **What.** Where the cause is the one `haxe4` met, the fix is the same:
-- mac builds on `macos-14` and `macos-15-intel`, mac tests on `macos-15-intel`; opam from its
-  release binary (2.6.0) instead of Homebrew's, which has no bottles for Intel macOS 15 and would
-  build OCaml and OpenSSL from source; `tests/Brewfile` no longer lists it.
+- mac builds on `macos-15` (arm64) and `macos-15-intel`, mac tests on `macos-15-intel`; opam from
+  its release binary (2.6.0) instead of Homebrew's, which has no bottles for Intel macOS 15 and
+  would build OCaml and OpenSSL from source; `tests/Brewfile` no longer lists it. The arm64 build
+  ran on `macos-14` until those runners were retired too: in November 2026 its job was cancelled
+  as it started ("The configuration 'macos-14-arm64-us-default' is not supported").
 - `HXCPP_COMPILE_CACHE` is `${{ github.workspace }}/hxcache` in every job: hxcpp hands the `~` of
   `~/hxcache` to the linker as it is.
 - hererocks is installed from its git repository with pipx, on Linux and (new in Haxe 5's matrix)
@@ -874,7 +881,7 @@ passed, and every Linux test but cpp and lua (x64) and cpp (arm64). Failed or ne
   (`Issue7533`, `TestReflect.testIs`).
 
 New with Haxe 5:
-- Flash on mac runs on `macos-14` (arm64, the player under Rosetta), as upstream's mac tests do: on
+- Flash on mac runs on `macos-15` (arm64, the player under Rosetta), as upstream's mac tests do: on
   the slow `macos-15-intel` runners `TestBigInt.testBigIntRandomPrime`, new in Haxe 5, ran past the
   player's script limit (`Error #1502`), also compiled with `-D swf-script-timeout=60`, the most
   the player allows. It passes on Linux and Windows. That job installs mac-arm64's Neko: the
