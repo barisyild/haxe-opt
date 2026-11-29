@@ -45,18 +45,328 @@ let vstring_equal s1 s2 =
 	s1 == s2 || s1.sstring = s2.sstring
 
 module StringHashtbl = struct
-	type 'value t = (vstring * 'value) StringMap.t ref
+	type 'value bucket =
+		| Nil
+		| Cons of int * string * (vstring * 'value) * 'value bucket
 
-	let add this key v = this := StringMap.add key.sstring (key,v) !this
-	let copy this = ref !this
-	let create () = ref StringMap.empty
-	let find this key = StringMap.find key.sstring !this
-	let fold f this acc = StringMap.fold f !this acc
-	let is_empty this = StringMap.is_empty !this
-	let iter f this = StringMap.iter f !this
-	let mem this key = StringMap.mem key.sstring !this
-	let remove this key = this := StringMap.remove key.sstring !this
-	let clear this = this := StringMap.empty
+	type 'value t = {
+		mutable tree : (vstring * 'value) StringMap.t;
+		mutable table : 'value bucket array;
+		mutable size : int;
+		mutable pending : string list;
+		mutable npending : int;
+		mutable version : int;
+		mutable count : int;
+		mutable limit : int;
+	}
+
+	let first_limit = 32
+	let min_entries = 8
+	let min_size = 16
+	let max_size = 1 lsl 24
+	let min_pending = 16
+	let max_key = 4096
+
+	let rec size_for n size =
+		if size >= 2 * n || size >= max_size then size else size_for n (size * 2)
+
+	let rec chain_find h (s : string) chain = match chain with
+		| Nil -> raise Not_found
+		| Cons (h',k,d,next) -> if h' == h && (k == s || String.equal k s) then d else chain_find h s next
+
+	let rec chain_mem h (s : string) chain = match chain with
+		| Nil -> false
+		| Cons (h',k,_,next) -> (h' == h && (k == s || String.equal k s)) || chain_mem h s next
+
+	let rec chain_remove h (s : string) chain = match chain with
+		| Nil -> Nil
+		| Cons (h',k,d,next) -> if h' == h && (k == s || String.equal k s) then next else Cons (h',k,d,chain_remove h s next)
+
+	let rec chain_move table mask chain = match chain with
+		| Nil -> ()
+		| Cons (h,k,d,next) ->
+			let i = h land mask in
+			Array.unsafe_set table i (Cons (h,k,d,Array.unsafe_get table i));
+			chain_move table mask next
+
+	let rec chain_add tree chain = match chain with
+		| Nil -> tree
+		| Cons (_,k,d,next) -> chain_add (StringMap.add k d tree) next
+
+	let[@poll error] commit_tree this version tree =
+		if this.version == version then begin
+			this.tree <- tree;
+			this.version <- version + 1;
+			true
+		end else
+			false
+
+	let[@poll error] commit_table this version table size =
+		if this.version == version then begin
+			this.table <- table;
+			this.size <- size;
+			this.version <- version + 1;
+			true
+		end else
+			false
+
+	let[@poll error] commit_slot this version table i chain size tree pending npending =
+		if this.version == version then begin
+			Array.unsafe_set table i chain;
+			this.size <- size;
+			this.tree <- tree;
+			this.pending <- pending;
+			this.npending <- npending;
+			this.version <- version + 1;
+			true
+		end else
+			false
+
+	let[@poll error] commit_sync this version tree =
+		if this.version == version then begin
+			this.tree <- tree;
+			this.pending <- [];
+			this.npending <- 0;
+			this.version <- version + 1;
+			true
+		end else
+			false
+
+	let[@poll error] commit_demote this version =
+		if this.version == version then begin
+			this.table <- [||];
+			this.size <- 0;
+			this.limit <- max_int;
+			this.version <- version + 1;
+			true
+		end else
+			false
+
+	let promote this =
+		let version = this.version in
+		let table = this.table in
+		let tree = this.tree in
+		let count = this.count in
+		if Array.length table = 0 then begin
+			let n = StringMap.cardinal tree in
+			if n < min_entries then begin
+				this.count <- 0;
+				if this.limit < max_size then this.limit <- this.limit * 2
+			end else if count < n / 4 then
+				this.limit <- (if 2 * count > n / 4 then 2 * count else n / 4)
+			else if StringMap.exists (fun k _ -> String.length k > max_key) tree then
+				this.limit <- max_int
+			else begin
+				let size = size_for n min_size in
+				let table = Array.make size Nil in
+				StringMap.iter (fun k d ->
+					let h = Hashtbl.hash k in
+					let i = h land (size - 1) in
+					Array.unsafe_set table i (Cons (h,k,d,Array.unsafe_get table i))
+				) tree;
+				ignore (commit_table this version table n)
+			end
+		end
+
+	let grow this =
+		let version = this.version in
+		let table = this.table in
+		let size = this.size in
+		let n = Array.length table in
+		if n > 0 && n < max_size && size > 2 * n then begin
+			let n' = if n * 4 > max_size then max_size else n * 4 in
+			let table' = Array.make n' Nil in
+			for i = 0 to n - 1 do
+				chain_move table' (n' - 1) (Array.unsafe_get table i)
+			done;
+			ignore (commit_table this version table' size)
+		end
+
+	let rec sync this =
+		let version = this.version in
+		let table = this.table in
+		let tree = this.tree in
+		let pending = this.pending in
+		let npending = this.npending in
+		let n = Array.length table in
+		if n = 0 || npending = 0 then
+			tree
+		else begin
+			let tree' = if npending < 0 then begin
+				let acc = ref StringMap.empty in
+				for i = 0 to n - 1 do
+					acc := chain_add !acc (Array.unsafe_get table i)
+				done;
+				!acc
+			end else
+				List.fold_left (fun acc s ->
+					let h = Hashtbl.hash s in
+					match chain_find h s (Array.unsafe_get table (h land (n - 1))) with
+					| d -> StringMap.add s d acc
+					| exception Not_found -> StringMap.remove s acc
+				) tree pending
+			in
+			if commit_sync this version tree' then tree' else sync this
+		end
+
+	let rec demote this =
+		let version = this.version in
+		let table = this.table in
+		let npending = this.npending in
+		if Array.length table > 0 then begin
+			if npending <> 0 then begin
+				ignore (sync this);
+				demote this
+			end else if not (commit_demote this version) then
+				demote this
+		end
+
+	let rec add this key v =
+		let version = this.version in
+		let table = this.table in
+		let tree = this.tree in
+		let size = this.size in
+		let pending = this.pending in
+		let npending = this.npending in
+		let s = key.sstring in
+		let d = (key,v) in
+		let n = Array.length table in
+		if n = 0 then begin
+			if commit_tree this version (StringMap.add s d tree) then begin
+				let c = this.count + 1 in
+				this.count <- c;
+				if c >= this.limit then promote this
+			end else
+				add this key v
+		end else if String.length s > max_key then begin
+			demote this;
+			add this key v
+		end else begin
+			let h = Hashtbl.hash s in
+			let i = h land (n - 1) in
+			let chain = Array.unsafe_get table i in
+			let existed = chain_mem h s chain in
+			let chain' = Cons (h,s,d,if existed then chain_remove h s chain else chain) in
+			let size' = if existed then size else size + 1 in
+			let committed =
+				if npending < 0 then
+					commit_slot this version table i chain' size' tree pending npending
+				else if npending >= min_pending && npending >= size' then
+					commit_slot this version table i chain' size' StringMap.empty [] (-1)
+				else
+					commit_slot this version table i chain' size' tree (s :: pending) (npending + 1)
+			in
+			if committed then begin
+				if size' > 2 * n then grow this
+			end else
+				add this key v
+		end
+
+	let copy this = {
+		tree = sync this;
+		table = [||];
+		size = 0;
+		pending = [];
+		npending = 0;
+		version = 0;
+		count = 0;
+		limit = first_limit;
+	}
+
+	let create () = {
+		tree = StringMap.empty;
+		table = [||];
+		size = 0;
+		pending = [];
+		npending = 0;
+		version = 0;
+		count = 0;
+		limit = first_limit;
+	}
+
+	let find this key =
+		let table = this.table in
+		let tree = this.tree in
+		let s = key.sstring in
+		let n = Array.length table in
+		if n = 0 then begin
+			let c = this.count + 1 in
+			this.count <- c;
+			if c >= this.limit then promote this;
+			StringMap.find s tree
+		end else if String.length s > max_key then
+			raise Not_found
+		else begin
+			let h = Hashtbl.hash s in
+			chain_find h s (Array.unsafe_get table (h land (n - 1)))
+		end
+
+	let fold f this acc = StringMap.fold f (sync this) acc
+
+	let is_empty this =
+		let table = this.table in
+		let tree = this.tree in
+		let size = this.size in
+		if Array.length table = 0 then StringMap.is_empty tree else size = 0
+
+	let iter f this = StringMap.iter f (sync this)
+
+	let mem this key =
+		let table = this.table in
+		let tree = this.tree in
+		let s = key.sstring in
+		let n = Array.length table in
+		if n = 0 then begin
+			let c = this.count + 1 in
+			this.count <- c;
+			if c >= this.limit then promote this;
+			StringMap.mem s tree
+		end else if String.length s > max_key then
+			false
+		else begin
+			let h = Hashtbl.hash s in
+			chain_mem h s (Array.unsafe_get table (h land (n - 1)))
+		end
+
+	let rec remove this key =
+		let version = this.version in
+		let table = this.table in
+		let tree = this.tree in
+		let size = this.size in
+		let pending = this.pending in
+		let npending = this.npending in
+		let s = key.sstring in
+		let n = Array.length table in
+		if n = 0 then begin
+			let tree' = StringMap.remove s tree in
+			if tree' != tree && not (commit_tree this version tree') then remove this key
+		end else if String.length s <= max_key then begin
+			let h = Hashtbl.hash s in
+			let i = h land (n - 1) in
+			let chain = Array.unsafe_get table i in
+			if chain_mem h s chain then begin
+				let chain' = chain_remove h s chain in
+				let committed =
+					if npending < 0 then
+						commit_slot this version table i chain' (size - 1) tree pending npending
+					else if npending >= min_pending && npending >= size then
+						commit_slot this version table i chain' (size - 1) StringMap.empty [] (-1)
+					else
+						commit_slot this version table i chain' (size - 1) tree (s :: pending) (npending + 1)
+				in
+				if not committed then remove this key
+			end
+		end
+
+	let[@poll error] clear this =
+		this.tree <- StringMap.empty;
+		this.table <- [||];
+		this.size <- 0;
+		this.pending <- [];
+		this.npending <- 0;
+		this.count <- 0;
+		this.limit <- first_limit;
+		this.version <- this.version + 1
 end
 
 module IntHashtbl = struct

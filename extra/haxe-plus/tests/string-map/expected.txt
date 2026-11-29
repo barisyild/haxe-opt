@@ -1,0 +1,36 @@
+empty [||] [] false null false
+small 1 -66 11212656 12860029
+small 2 -90 11683709 16632698
+small 7 -120 9580212 7586973
+small 8 -108 5226597 280955
+small 9 -90 3694058 5130512
+small 15 144 7437040 13111021
+small 16 204 13287975 11412277
+small 17 270 7308324 2823852
+small 33 2142 4842688 2234234
+small 100 26664 2852769 1082243
+c,b,aa,a,B,,|3,2,4,1,5,6,|c=3,b=2,aa=4,a=1,B=5,=6,
+[c => 3,b => 2,aa => 4,a => 1,B => 5, => 6]
+true 7 true false null false
+c,b,aa,a,B,,|3,2,4,1,5,6,|c=3,b=2,aa=4,a=1,B=5,=6,
+churn 40 30000 3071034 29 10894910
+churn 700 40000 14349828 411 10681719
+churn 5000 40000 5528957 1705 4343318
+grow 20000 11635112
+interleaved 6047244 732599 14037115 422483 3274269 10103219
+special 0 8131911 [2,1,6,4,2400,2400,4,2,3,1,2,1,1,1] 11783505
+special 1 14983795 [1,3,6,2400,2399,4,2398,2,3,3,1,1,2,1,0] 9705608
+special 2 16417791 [2,3,6,6,4,2400,2399,2398,3,1,1,2,2,1,0] 6987893
+built 1001000
+long before false null false 134550
+long set true -7 false null 1000 5
+long order 203 15953 true -7 -8 true false true
+long after 209701 16076091 1 false 201
+iterating 50 16252562
+snapshot 57 ||
+late false [late1]
+copies 14091316 10745282 10394810 1245685 [||] true false
+threads true true true true
+turns 300 true
+macro true 250 eval 37 300 true false 36
+environment true true true false
