@@ -464,12 +464,12 @@ let push_environment ctx info =
 	let locals = if info.num_locals = 0 then
 		empty_array
 	else
-		Array.make info.num_locals vnull
+		make_fields info.num_locals
 	in
 	let captures = if info.num_captures = 0 then
 		empty_array
 	else
-		Array.make info.num_captures vnull
+		make_fields info.num_captures
 	in
 	let stack_depth = match eval.env with
 		| None -> 1;

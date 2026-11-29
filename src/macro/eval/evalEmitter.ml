@@ -114,7 +114,7 @@ let emit_special_instance f execs env =
 	f vl
 
 let emit_object_declaration proto fa env =
-	let a = Array.make (Array.length fa) vnull in
+	let a = make_fields (Array.length fa) in
 	Array.iter (fun (i,exec) -> a.(i) <- exec env) fa;
 	vobject {
 		ofields = a;

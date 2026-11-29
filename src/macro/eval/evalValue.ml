@@ -648,6 +648,44 @@ end)
 let vnull = VNull
 let vtrue = VTrue
 let vfalse = VFalse
+
+(* A fresh array of [n] nulls. Array literals are allocated inline, without the C call Array.make
+   is; they are never shared, arrays being mutable. *)
+let make_fields n = match n with
+	| 0 -> [||]
+	| 1 -> [|vnull|]
+	| 2 -> [|vnull;vnull|]
+	| 3 -> [|vnull;vnull;vnull|]
+	| 4 -> [|vnull;vnull;vnull;vnull|]
+	| 5 -> [|vnull;vnull;vnull;vnull;vnull|]
+	| 6 -> [|vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 7 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 8 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 9 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 10 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 11 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 12 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 13 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 14 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 15 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 16 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 17 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 18 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 19 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 20 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 21 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 22 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 23 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 24 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 25 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 26 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 27 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 28 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 29 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 30 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 31 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| 32 -> [|vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull;vnull|]
+	| n -> Array.make n vnull
 let vbool b = if b then VTrue else VFalse
 let vprototype proto = VPrototype proto
 let vinstance i = VInstance i

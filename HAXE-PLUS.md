@@ -240,8 +240,9 @@ build" (C2), "ci: attach the packages to a published release" (C3), "eval: nativ
 for heavy projects" (J2) and "ci: today's runners and tools" (C4). The code comments at each
 change repeat the essentials.
 
-Since 2026-11-29: "eval: hash tables behind haxe.ds.StringMap" (R13). These changes carry no
-comments in the code: this file is where they are explained.
+Since 2026-11-29: "eval: hash tables behind haxe.ds.StringMap" (R13), "eval: environments and
+objects without Array.make" (R14) and "haxe-plus: R13 and R14 measured and verified". These changes
+carry no comments in the code: this file is where they are explained.
 
 ### J: native JIT — `src/macro/eval/evalJitNative.ml`, `evalJitRt.ml`
 
@@ -451,7 +452,7 @@ never match physically, so they only ever take the original path.
 **Porting.** Check that `encode_obj_s` is still `encode_obj` of the hashed names, and
 `get_object_prototype`'s sort.
 
-### R4: literal arrays — `values_of_list`, `make_fields` in `src/macro/eval/evalEncode.ml`
+### R4: literal arrays — `values_of_list` in `src/macro/eval/evalEncode.ml`, `make_fields` in `evalValue.ml`
 
 **What.** `encode_array` and `encode_enum` turned lists into arrays with `Array.of_list`, which
 fills through the write barrier (a C call per element). Lists of up to 16 values become array
@@ -601,6 +602,30 @@ reads the representation. `[@poll error]` exists from OCaml 4.14.
 
 **Haxe 5.** The same module (there it is `RuntimeStringHashtbl`); the differential test's expected
 output is the same file.
+
+### R14: environments and object declarations without `Array.make` — `make_fields` in `src/macro/eval/evalValue.ml`
+
+**What.** Every call of a closure-compiled function made its locals and its captures with
+`Array.make`, and every object declaration its fields: a C call each. `push_environment`
+(evalContext.ml) and `emit_object_declaration` (evalEmitter.ml) now use R4's `make_fields` (array
+literals of up to 32 nulls, allocated inline), which moved from evalEncode.ml to evalValue.ml so
+that EvalContext sees it.
+
+**Exact because** the array is fresh and holds the same nulls.
+
+**Measured.** `extra/haxe-plus/bench/Calls.hx` (`fib(32)`, then three million object declarations),
+JIT off: 361–380 → 335–340 ms for the calls, 231–249 → 202–209 ms for the objects, 12.5 → 11.2 G
+instructions in all. On `haxe5`: 1730 → 1627 G instructions on the Reflaxe WebAssembly build of its
+file (−6%).
+
+**Haxe 5.** The same change; `Array.make` costs more there. Compiled functions (J) never had these
+arrays.
+
+### R15: functions without `Std.finally`'s closures
+
+**Haxe 5 only**, described in `haxe5`'s file: 5.0.0-preview.1 pops a function's environment under
+`Std.finally`, with two closures a call. 4.3.7's `create_function` pops it after the body, so there
+is nothing to change here.
 
 ### G1: GC settings — `src/compiler/haxe.ml`
 
